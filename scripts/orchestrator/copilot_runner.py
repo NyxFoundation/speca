@@ -88,6 +88,11 @@ class CopilotRunner:
         self.log_dir = self.output_dir / "logs"
         self.log_dir.mkdir(parents=True, exist_ok=True)
 
+    def _resolve_bin(self) -> str | None:
+        """Locate this runner's CLI binary; ``None`` when not installed."""
+
+        return _resolve_copilot_bin()
+
     async def run_batch(
         self,
         batch: list[dict[str, Any]],
@@ -132,11 +137,11 @@ class CopilotRunner:
         worker_id: int,
         batch_index: int,
     ) -> list[dict[str, Any]] | None:
-        bin_ = _resolve_copilot_bin()
+        bin_ = self._resolve_bin()
         if bin_ is None:
             raise RuntimeError(
-                "copilot CLI not found on PATH. Install via "
-                "`npm install -g @github/copilot`."
+                f"{self.RUNTIME_LABEL} CLI not found on PATH. Install and "
+                "authenticate the CLI, then retry."
             )
 
         timestamp = int(time.time())
@@ -288,7 +293,7 @@ class CopilotRunner:
 
         if state["error_message"]:
             print(
-                f"[W{worker_id}] Batch {batch_index}: copilot reported error: "
+                f"[W{worker_id}] Batch {batch_index}: {self.RUNTIME_LABEL} reported error: "
                 f"{state['error_message'][:200]}",
                 file=sys.stderr,
             )
@@ -296,7 +301,7 @@ class CopilotRunner:
 
         if proc.returncode != 0:
             print(
-                f"[W{worker_id}] Batch {batch_index}: copilot exited code {proc.returncode}",
+                f"[W{worker_id}] Batch {batch_index}: {self.RUNTIME_LABEL} exited code {proc.returncode}",
                 file=sys.stderr,
             )
             recovered = self._parse_results(result_path)

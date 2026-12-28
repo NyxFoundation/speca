@@ -101,5 +101,7 @@ Phases 01e, 02c, 03, and 04 use **inlined prompts** (no skill fork) — all anal
 - `CLAUDE_CODE_MAX_OUTPUT_TOKENS=100000` — Used in CI
 - `GITHUB_PERSONAL_ACCESS_TOKEN` — For GitHub MCP server
 - `SPECA_SEARCH_BACKEND` — Phase 05 external-search backend (`websearch` or `none`). Equivalent to the `--search-backend` CLI flag (the flag wins when both are set).
+- `--runtime codex_cli` — Drives the subscription-authenticated `codex` CLI (`codex exec --json`; sign in once with `codex login`). `CODEX_CLI_MODEL` / `CODEX_CLI_SANDBOX` override the model and sandbox (`workspace-write` default). Distinct from `--runtime codex`, which needs `OPENAI_API_KEY` and no subscription.
+- `--runtime devin` — Drives the subscription-authenticated `devin` CLI (`devin -p`; sign in once with `devin auth login`). `SPECA_DEVIN_MODEL`, `SPECA_DEVIN_PERMISSION_MODE` (default `dangerous`, which auto-approves all tools — required for unattended batches), and `SPECA_DEVIN_VERBOSITY` override the defaults.
 - `SPECA_ARCHIVE_ROOT` — Override the per-run archive root (default: `<cwd>/.speca/runs`). Use `--no-archive` to disable archiving entirely.
 - `SPECA_RUN_ID` — Pin a deterministic run-id (skips the timestamp+nonce generation). Useful for CI replay or for stitching together multi-invocation runs.
