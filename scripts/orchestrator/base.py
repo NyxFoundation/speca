@@ -251,6 +251,21 @@ class BaseOrchestrator(ABC):
             print(
                 f"  Runner: OllamaAPIRunner (host={self.runner.base_url}, model={self.runner.model})"
             )
+        elif runner_type == "codex_cli":
+            from .cli_runners import CodexCliRunner
+
+            self.runner = CodexCliRunner(**runner_kwargs)
+            model_label = self.runner.model or "(CLI default)"
+            print(f"  Runner: CodexCliRunner (model={model_label})")
+        elif runner_type == "devin":
+            from .cli_runners import DevinRunner
+
+            self.runner = DevinRunner(**runner_kwargs)
+            model_label = self.runner.model or "(CLI default)"
+            print(
+                f"  Runner: DevinRunner (model={model_label}, "
+                f"permission-mode={self.runner.permission_mode})"
+            )
         elif runner_type == "copilot":
             self.runner = CopilotRunner(**runner_kwargs)
             model_label = self.runner.model or "(CLI default)"

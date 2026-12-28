@@ -74,10 +74,16 @@ class CopilotRunner:
         cost_tracker: CostTracker | None = None,
         *,
         model: str | None = None,
+        retry_backoff_base: float | None = None,
     ):
         self.config = config
         self.semaphore = semaphore
         self.max_retries = max_retries
+        # Base for exponential retry sleep (``base ** attempt``). ``None``
+        # keeps the historical ``2 ** attempt`` seconds. Subscription CLIs
+        # hit multi-minute rate-limit windows, so their runners pass a
+        # larger base (see cli_runners.py).
+        self._retry_backoff_base = retry_backoff_base
         self.circuit_breaker = circuit_breaker or CircuitBreaker(config)
         self.cost_tracker = cost_tracker
         self.model = (
@@ -87,6 +93,11 @@ class CopilotRunner:
         self.output_dir = get_output_root()
         self.log_dir = self.output_dir / "logs"
         self.log_dir.mkdir(parents=True, exist_ok=True)
+
+    def _resolve_bin(self) -> str | None:
+        """Locate this runner's CLI binary; ``None`` when not installed."""
+
+        return _resolve_copilot_bin()
 
     async def run_batch(
         self,
@@ -121,7 +132,13 @@ class CopilotRunner:
 
                 if attempt < self.max_retries:
                     await self.circuit_breaker.record_retry()
-                    await asyncio.sleep(2 ** attempt)
+                    base = self._retry_backoff_base
+                    delay = (
+                        min(base ** attempt, 300.0)
+                        if base is not None
+                        else (2 ** attempt)
+                    )
+                    await asyncio.sleep(delay)
 
             await self.circuit_breaker.record_failure()
             return None
@@ -132,11 +149,11 @@ class CopilotRunner:
         worker_id: int,
         batch_index: int,
     ) -> list[dict[str, Any]] | None:
-        bin_ = _resolve_copilot_bin()
+        bin_ = self._resolve_bin()
         if bin_ is None:
             raise RuntimeError(
-                "copilot CLI not found on PATH. Install via "
-                "`npm install -g @github/copilot`."
+                f"{self.RUNTIME_LABEL} CLI not found on PATH. Install and "
+                "authenticate the CLI, then retry."
             )
 
         timestamp = int(time.time())
@@ -288,7 +305,7 @@ class CopilotRunner:
 
         if state["error_message"]:
             print(
-                f"[W{worker_id}] Batch {batch_index}: copilot reported error: "
+                f"[W{worker_id}] Batch {batch_index}: {self.RUNTIME_LABEL} reported error: "
                 f"{state['error_message'][:200]}",
                 file=sys.stderr,
             )
@@ -296,7 +313,7 @@ class CopilotRunner:
 
         if proc.returncode != 0:
             print(
-                f"[W{worker_id}] Batch {batch_index}: copilot exited code {proc.returncode}",
+                f"[W{worker_id}] Batch {batch_index}: {self.RUNTIME_LABEL} exited code {proc.returncode}",
                 file=sys.stderr,
             )
             recovered = self._parse_results(result_path)

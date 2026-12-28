@@ -9,25 +9,24 @@ two runners are wired:
 * ``api`` — APIRunner. Bare OpenRouter-style API client used for
   non-Claude models that speak the OpenAI chat-completions wire.
 
-Four additional runtimes are *registered* but not yet wired — they
-return a clear "not yet implemented" error if selected. Doing the
-registration here means the CLI's ``--list-runtimes`` and the env
-snapshot already know about them, which lets a downstream PR drop in a
-``ChatRunner`` subclass without touching the CLI surface.
+Additional wired runtimes:
 
-* ``codex``   — OpenAI codex CLI (``codex exec --json``).
-* ``gemini``  — Google gemini CLI (``gemini -p --output-format stream-json``).
-* ``ollama``  — Ollama HTTP (``/api/chat``, cloud or self-hosted).
-* ``copilot`` — GitHub Copilot agentic CLI (``copilot`` from ``@github/copilot``).
+* ``codex``   — OpenAI Chat API (APIRunner subclass, ``OPENAI_API_KEY``).
+* ``codex_cli`` — OpenAI codex CLI (``codex exec --json``), ChatGPT-
+  subscription auth; no API key needed (CodexCliRunner).
+* ``devin``   — Devin CLI (``devin -p``), Devin-subscription auth
+  (DevinRunner).
+* ``gemini``  — Google Gemini via its OpenAI-compatible endpoint
+  (APIRunner subclass, ``GEMINI_API_KEY``).
+* ``ollama``  — Ollama HTTP (``/v1/chat/completions``, cloud or
+  self-hosted; APIRunner subclass).
+* ``copilot`` — GitHub Copilot agentic CLI (``copilot`` from
+  ``@github/copilot``; CopilotRunner).
 * ``claude_pty`` — the same Anthropic claude CLI, but driven through its
   *interactive* REPL under a pseudo-terminal instead of ``-p`` print mode
   (ClaudePtyRunner). Insurance against ``-p`` being paywalled out of
   subscription tiers (issue #80); never selected by default.
-
-The Web side (``web/server/services/chat_runtime_*``) already has
-streaming implementations for all four; the orchestrator side is more
-demanding (resume scanning + tool_use counting + per-batch PARTIAL
-shape) and is intentionally deferred.
+* ``hermes_moa`` — 3-model Mixture-of-Agents over the Hermes proxy.
 """
 
 from __future__ import annotations
@@ -40,7 +39,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Literal
 
 
-RuntimeId = Literal["claude", "api", "codex", "gemini", "ollama", "copilot", "claude_pty", "hermes_moa"]
+RuntimeId = Literal["claude", "api", "codex", "codex_cli", "devin", "gemini", "ollama", "copilot", "claude_pty", "hermes_moa"]
 
 
 @dataclass(frozen=True)
@@ -235,6 +234,88 @@ def _probe_codex() -> RuntimeAvailability:
     )
 
 
+def _probe_codex_cli() -> RuntimeAvailability:
+    """Probe the subscription-based ``codex`` CLI (``codex exec --json``).
+
+    Unlike the ``codex`` runtime (OpenAI Chat API + ``OPENAI_API_KEY``),
+    this path authenticates through the user's ChatGPT subscription via
+    ``codex login``. The orchestrator drives it through
+    ``CodexCliRunner`` (cli_runners.py).
+    """
+
+    codex = _which("codex")
+    if codex is None:
+        return RuntimeAvailability(
+            runtime_id="codex_cli",
+            available=False,
+            implemented=True,
+            notes=(
+                "codex CLI not found on PATH.",
+                "Install from https://github.com/openai/codex, then run `codex login`.",
+            ),
+        )
+    proc = _run([codex, "login", "status"])
+    out = ((proc.stdout or "") + (proc.stderr or "")).lower() if proc else ""
+    logged_in = "logged in" in out and "not logged" not in out
+    return RuntimeAvailability(
+        runtime_id="codex_cli",
+        available=logged_in,
+        implemented=True,
+        notes=(
+            "codex CLI on PATH.",
+            "ChatGPT subscription auth via `codex login` (no OPENAI_API_KEY needed).",
+            (
+                "codex is logged in."
+                if logged_in
+                else "codex is NOT logged in — run `codex login` to use your ChatGPT plan."
+            ),
+            "Routes through CodexCliRunner (`codex exec --json`, sandbox=workspace-write). "
+            "Set CODEX_CLI_MODEL / CODEX_CLI_SANDBOX to override.",
+        ),
+    )
+
+
+def _probe_devin() -> RuntimeAvailability:
+    """Probe the subscription-based ``devin`` CLI (``devin -p``).
+
+    Auth lives in the Devin CLI credential file (``devin auth login``);
+    the orchestrator drives ``devin -p <prompt> --permission-mode
+    dangerous`` via ``DevinRunner`` (cli_runners.py).
+    """
+
+    devin = _which("devin")
+    if devin is None:
+        return RuntimeAvailability(
+            runtime_id="devin",
+            available=False,
+            implemented=True,
+            notes=(
+                "devin CLI not found on PATH.",
+                "Install the Devin CLI, then run `devin auth login`.",
+            ),
+        )
+    proc = _run([devin, "auth", "status"], timeout=10.0)
+    out = ((proc.stdout or "") + (proc.stderr or "")).lower() if proc else ""
+    logged_in = "logged in" in out and "not logged" not in out
+    return RuntimeAvailability(
+        runtime_id="devin",
+        available=logged_in,
+        implemented=True,
+        notes=(
+            "devin CLI on PATH.",
+            "Devin subscription auth via `devin auth login`.",
+            (
+                "devin is logged in."
+                if logged_in
+                else "devin is NOT logged in — run `devin auth login`."
+            ),
+            "Routes through DevinRunner (`devin -p`, permission-mode=dangerous "
+            "by default — auto-approves all tools). Set SPECA_DEVIN_MODEL / "
+            "SPECA_DEVIN_PERMISSION_MODE / SPECA_DEVIN_VERBOSITY to override.",
+        ),
+    )
+
+
 def _probe_gemini() -> RuntimeAvailability:
     """Orchestrator gemini path uses Google's OpenAI compatibility layer.
 
@@ -407,6 +488,18 @@ REGISTRY: dict[str, RuntimeDescriptor] = {
         runtime_id="codex",
         summary="OpenAI Chat API (codex CLI authenticates against this). Tool-calling enabled.",
         probe=_probe_codex,
+        implemented=True,
+    ),
+    "codex_cli": RuntimeDescriptor(
+        runtime_id="codex_cli",
+        summary="OpenAI codex CLI (`codex exec --json`). ChatGPT-subscription auth — no API key needed.",
+        probe=_probe_codex_cli,
+        implemented=True,
+    ),
+    "devin": RuntimeDescriptor(
+        runtime_id="devin",
+        summary="Devin CLI (`devin -p`). Devin-subscription auth; auto-approves tools via --permission-mode.",
+        probe=_probe_devin,
         implemented=True,
     ),
     "gemini": RuntimeDescriptor(
