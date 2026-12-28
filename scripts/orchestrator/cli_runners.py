@@ -36,6 +36,12 @@ from typing import Any
 
 from .copilot_runner import CopilotRunner
 
+# Subscription CLIs throttle per-minute; retries must outlive the reset
+# window (the CLIs report multi-minute resets). base ** attempt gives
+# 8s/64s/512s with the default base of 8.
+_CLI_RETRY_BACKOFF_BASE = float(os.environ.get("SPECA_CLI_RETRY_BACKOFF_BASE", "8"))
+_CLI_MAX_RETRIES = int(os.environ.get("SPECA_CLI_MAX_RETRIES", "4"))
+
 
 def _which(name: str) -> str | None:
     """Cross-platform ``shutil.which`` (also probes ``.cmd`` on Windows)."""
@@ -60,7 +66,11 @@ class CodexCliRunner(CopilotRunner):
         # Empty string blocks CopilotRunner's COPILOT_MODEL fallback — model
         # selection for this runtime is CODEX_CLI_MODEL only.
         super().__init__(
-            *args, model=model or os.environ.get("CODEX_CLI_MODEL") or "", **kwargs
+            *args,
+            model=model or os.environ.get("CODEX_CLI_MODEL") or "",
+            max_retries=_CLI_MAX_RETRIES,
+            retry_backoff_base=_CLI_RETRY_BACKOFF_BASE,
+            **kwargs,
         )
 
     def _resolve_bin(self) -> str | None:
@@ -172,7 +182,11 @@ class DevinRunner(CopilotRunner):
 
     def __init__(self, *args: Any, model: str | None = None, **kwargs: Any):
         super().__init__(
-            *args, model=model or os.environ.get("SPECA_DEVIN_MODEL") or "", **kwargs
+            *args,
+            model=model or os.environ.get("SPECA_DEVIN_MODEL") or "",
+            max_retries=_CLI_MAX_RETRIES,
+            retry_backoff_base=_CLI_RETRY_BACKOFF_BASE,
+            **kwargs,
         )
         self.permission_mode = os.environ.get(
             "SPECA_DEVIN_PERMISSION_MODE", "dangerous"

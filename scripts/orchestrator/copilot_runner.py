@@ -74,10 +74,16 @@ class CopilotRunner:
         cost_tracker: CostTracker | None = None,
         *,
         model: str | None = None,
+        retry_backoff_base: float | None = None,
     ):
         self.config = config
         self.semaphore = semaphore
         self.max_retries = max_retries
+        # Base for exponential retry sleep (``base ** attempt``). ``None``
+        # keeps the historical ``2 ** attempt`` seconds. Subscription CLIs
+        # hit multi-minute rate-limit windows, so their runners pass a
+        # larger base (see cli_runners.py).
+        self._retry_backoff_base = retry_backoff_base
         self.circuit_breaker = circuit_breaker or CircuitBreaker(config)
         self.cost_tracker = cost_tracker
         self.model = (
@@ -126,7 +132,13 @@ class CopilotRunner:
 
                 if attempt < self.max_retries:
                     await self.circuit_breaker.record_retry()
-                    await asyncio.sleep(2 ** attempt)
+                    base = self._retry_backoff_base
+                    delay = (
+                        min(base ** attempt, 300.0)
+                        if base is not None
+                        else (2 ** attempt)
+                    )
+                    await asyncio.sleep(delay)
 
             await self.circuit_breaker.record_failure()
             return None
